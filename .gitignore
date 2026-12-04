@@ -1,0 +1,7 @@
+build/
+host/*.o
+host/*.ko
+host/*.mod*
+host/.*.cmd
+host/modules.order
+host/Module.symvers
