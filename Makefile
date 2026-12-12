@@ -24,3 +24,25 @@ clean:
 	rm -rf $(OUT)
 
 .PHONY: all clean
+
+# sensor hub firmware (hub/): build/scp-hub.bin, linked at SRAM 0x800
+HUB_SRC := $(wildcard hub/*.c)
+HUB_OBJ := $(patsubst hub/%.c,$(OUT)/hub/%.o,$(HUB_SRC))
+HUB_CFLAGS := --target=thumbv7em-none-eabihf -mcpu=cortex-m4 -mthumb -mfloat-abi=hard \
+	      -mfpu=fpv4-sp-d16 -O2 -ffreestanding -fno-builtin -nostdlib -Wall -Wextra \
+	      -Werror -Wdouble-promotion -ffunction-sections -fdata-sections \
+	      -fno-strict-aliasing
+
+hub: $(OUT)/scp-hub.bin
+
+$(OUT)/hub/%.o: hub/%.c $(wildcard hub/*.h)
+	@mkdir -p $(OUT)/hub
+	$(CC) $(HUB_CFLAGS) -c $< -o $@
+
+$(OUT)/scp-hub.elf: $(HUB_OBJ) hub/scp.ld
+	$(LD) -T hub/scp.ld --gc-sections -o $@ $(HUB_OBJ)
+
+$(OUT)/scp-hub.bin: $(OUT)/scp-hub.elf
+	$(OBJCOPY) -O binary $< $@
+
+.PHONY: hub
