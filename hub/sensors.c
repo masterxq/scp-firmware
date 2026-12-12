@@ -35,8 +35,8 @@
 #define PS_CFG_MODE		6
 #define ALS_CFG_SCALE		0	/* scale * 1000 */
 #define ALS_CFG_COEF		100	/* IR coefficient * 1000, lux at 1x/1 ms per count */
-#define ALS_IR_COEF_X1000	0
-#define ALS_DGF			9890	/* first estimate from one comparison point */
+#define ALS_IR_COEF_X1000	1000
+#define ALS_DGF			10930	/* fitted to the vendor firmware between 20 and 40 lux */
 #define PS_DEFAULT_HIGH		198
 #define PS_DEFAULT_LOW		143
 
@@ -96,6 +96,89 @@ static struct {
 	int32_t dgf;		/* lux at gain 1x and 1 ms integration per count */
 	struct tmd_state st;
 } als = { .scale_x1000 = 1000, .ir_coef_x1000 = ALS_IR_COEF_X1000, .dgf = ALS_DGF };
+
+/*
+ * Calibration of the motion sensors, in the units of the samples:
+ * accel: offset added to the samples (factory calibration);
+ * gyro: bias subtracted, seeded by the AP and followed while the device rests;
+ * mag: hard iron offset subtracted.
+ */
+static struct {
+	int32_t accel_offset[3];
+	float gyro_bias[3];
+	int32_t mag_offset[3];
+	/* rest detection for the gyro bias */
+	float gsum[3], gmin[3], gmax[3];
+	float amin[3], amax[3];
+	uint32_t count;
+	uint64_t start;
+} cal;
+
+#define GYRO_REST_TICKS		((uint64_t)OSTIMER_HZ * 2)	/* rest needed for a new bias */
+#define GYRO_REST_MIN_SAMPLES	20
+#define GYRO_REST_SPAN		(0.6f * GYRO_UNIT_PER_DPS)	/* peak to peak while resting */
+#define ACCEL_REST_SPAN		150	/* m/s^2 * 1000, peak to peak while resting */
+#define GYRO_BIAS_MAX		(10.0f * GYRO_UNIT_PER_DPS)
+
+static void gyro_rest_reset(uint64_t now)
+{
+	cal.count = 0;
+	cal.start = now;
+}
+
+/* a new gyro bias after a rest of the device: sent to the AP as bias event */
+static void gyro_rest_sample(const struct sample *smp, const float *raw)
+{
+	struct sample acc;
+	unsigned int i;
+	bool rest;
+
+	if (!cal.count) {
+		for (i = 0; i < 3; i++) {
+			cal.gsum[i] = 0.0f;
+			cal.gmin[i] = cal.gmax[i] = raw[i];
+		}
+		if (sensor_last(SENSOR_ACCEL, &acc))
+			for (i = 0; i < 3; i++)
+				cal.amin[i] = cal.amax[i] = (float)acc.v[i];
+	}
+	rest = true;
+	for (i = 0; i < 3; i++) {
+		cal.gsum[i] += raw[i];
+		cal.gmin[i] = MIN(cal.gmin[i], raw[i]);
+		cal.gmax[i] = MAX(cal.gmax[i], raw[i]);
+		rest &= cal.gmax[i] - cal.gmin[i] < GYRO_REST_SPAN;
+	}
+	if (sensor_last(SENSOR_ACCEL, &acc))
+		for (i = 0; i < 3; i++) {
+			cal.amin[i] = MIN(cal.amin[i], (float)acc.v[i]);
+			cal.amax[i] = MAX(cal.amax[i], (float)acc.v[i]);
+			rest &= cal.amax[i] - cal.amin[i] < ACCEL_REST_SPAN;
+		}
+	cal.count++;
+	if (!rest) {
+		gyro_rest_reset(smp->ticks);
+		return;
+	}
+	if (smp->ticks - cal.start < GYRO_REST_TICKS || cal.count < GYRO_REST_MIN_SAMPLES)
+		return;
+	for (i = 0; i < 3; i++) {
+		float b = cal.gsum[i] / (float)cal.count;
+
+		if (b > GYRO_BIAS_MAX || b < -GYRO_BIAS_MAX)
+			break;
+		cal.gyro_bias[i] = b;
+	}
+	if (i == 3) {
+		int32_t v[3];
+
+		for (i = 0; i < 3; i++)
+			v[i] = (int32_t)cal.gyro_bias[i];
+		if (sensors[SENSOR_GYRO].req_rate[USER_HOST])
+			host_event(TYPE_GYRO - 1, ACTION_BIAS, smp->ticks, v, 3, 0, false);
+	}
+	gyro_rest_reset(smp->ticks);
+}
 
 const char *sensor_chip(enum sensor_id id)
 {
@@ -235,7 +318,24 @@ static void sample_imu(enum sensor_id id, uint64_t now)
 		}
 	}
 	remap(smp.v, IMU_DIRECTION);
-	emit(id, &smp, 3, true);
+	if (id == SENSOR_ACCEL) {
+		for (i = 0; i < 3; i++)
+			smp.v[i] += cal.accel_offset[i];
+		emit(id, &smp, 3, true);
+		return;
+	}
+	/* gyro: calibrated values, then the bias in use */
+	{
+		float raw[3];
+
+		for (i = 0; i < 3; i++) {
+			raw[i] = (float)smp.v[i];
+			smp.v[i] = (int32_t)(raw[i] - cal.gyro_bias[i]);
+			smp.v[3 + i] = (int32_t)cal.gyro_bias[i];
+		}
+		gyro_rest_sample(&smp, raw);
+	}
+	emit(id, &smp, 6, true);
 }
 
 static void sample_mag(struct sensor *s, uint64_t now)
@@ -260,13 +360,15 @@ static void sample_mag(struct sensor *s, uint64_t now)
 	for (i = 0; i < 3; i++)
 		smp.v[i] = (int32_t)((float)raw[i] * (MAG_UNIT_PER_GAUSS / MAG_LSB_PER_GAUSS));
 	remap(smp.v, MAG_DIRECTION);
+	for (i = 0; i < 3; i++)
+		smp.v[i] -= cal.mag_offset[i];
 	emit(SENSOR_MAG, &smp, 3, true);
 }
 
 static int32_t als_lux(const struct tmd_state *st)
 {
 	float counts = (float)st->ch0 - (float)st->ir * (float)als.ir_coef_x1000 / 1000.0f;
-	float gain_ms = (float)st->gain_x10 / 10.0f * (float)tmd_als_period_ms();
+	float gain_ms = (float)st->gain_x10 / 10.0f * (float)tmd_als_atime_us() / 1000.0f;
 	float lux;
 
 	if (counts < 0.0f || gain_ms <= 0.0f)
@@ -377,6 +479,7 @@ static int prox_calibrate(void)
 
 static int config_data(enum sensor_id id, const int32_t *d, unsigned int n)
 {
+	unsigned int i;
 	struct sensor *s = &sensors[id];
 
 	switch (id) {
@@ -400,9 +503,23 @@ static int config_data(enum sensor_id id, const int32_t *d, unsigned int n)
 			als.dgf = d[2];
 		}
 		return 0;
-	default:
-		/* calibration of the motion sensors: kept for later use */
+	case SENSOR_ACCEL:
+		/* bias (kept), then the factory offset */
 		memcpy(s->cfg, d, MIN(n, (unsigned int)ARRAY_SIZE(s->cfg)) * 4);
+		if (n >= 6)
+			memcpy(cal.accel_offset, d + 3, sizeof(cal.accel_offset));
+		return 0;
+	case SENSOR_GYRO:
+		if (n >= 3)
+			for (i = 0; i < 3; i++)
+				cal.gyro_bias[i] = (float)d[i];
+		gyro_rest_reset(ticks_now());
+		return 0;
+	case SENSOR_MAG:
+		if (n >= 3)
+			memcpy(cal.mag_offset, d, sizeof(cal.mag_offset));
+		return 0;
+	default:
 		return 0;
 	}
 }

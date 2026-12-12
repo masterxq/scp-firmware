@@ -73,7 +73,7 @@
 #define TMD_PULSE_US		32
 #define TMD_BINSRCH		4	/* calibration target 63 */
 #define TMD_PERS_VAL		0x10
-#define TMD_ATIME_X100US	(55 * 2780 / 100)	/* integration time in 0.1 ms */
+#define TMD_ATIME_STEP_US	2780	/* integration time per ATIME step */
 #define TMD_ALS_MAX		(55 * 1024 - 1)
 #define TMD_CAL_TIMEOUT_MS	200
 
@@ -187,9 +187,15 @@ int tmd_read(struct tmd_state *st, bool als, bool prox)
 	return 0;
 }
 
+uint32_t tmd_als_atime_us(void)
+{
+	return (TMD_ATIME_VAL + 1) * TMD_ATIME_STEP_US;
+}
+
+/* one light result per integration, read a little after its end */
 uint32_t tmd_als_period_ms(void)
 {
-	return TMD_ATIME_X100US / 10 + 3;
+	return tmd_als_atime_us() / 1000 + 3;
 }
 
 /* crosstalk calibration: the chip searches the offset that brings PDATA to the target */

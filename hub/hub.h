@@ -194,6 +194,7 @@ int tmd_power(bool als, bool prox);
 int tmd_read(struct tmd_state *st, bool als, bool prox);
 int tmd_calibrate_offset(int16_t *offset);
 uint32_t tmd_als_period_ms(void);
+uint32_t tmd_als_atime_us(void);
 
 /* ---- gestures (gesture.c) ---- */
 void gestures_init(void);
