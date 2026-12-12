@@ -20,8 +20,10 @@ struct logger_info {
 
 static uint8_t msg[IPI_PAYLOAD];
 static uint64_t next_stat;
+static uint32_t deep_sleeps;
 
 #define POLL_TICKS		(OSTIMER_HZ / 50)
+#define SLEEP_MIN_TICKS		(OSTIMER_HZ / 200)	/* 5 ms */
 #define STAT_TICKS		((uint64_t)OSTIMER_HZ * 10)
 
 void main(void)
@@ -74,16 +76,28 @@ void main(void)
 		deadline = MIN(deadline, ticks_now() + POLL_TICKS);
 		if (ticks_now() >= next_stat) {
 			next_stat = ticks_now() + STAT_TICKS;
-			hlog("stat: ipi tx %u busy %u rx %u drop %u irq %u polled %u awake %u/%u i2c %u spi %u/%u stack %u\n",
+			hlog("stat: ipi tx %u busy %u rx %u drop %u irq %u polled %u awake %u/%u i2c %u spi %u/%u stack %u rxq %u tmd %u deep %u\n",
 			     ipi_stats[0], ipi_stats[1], ipi_stats[2], ipi_stats[3], ipi_irqs,
-			     polled_ipis, awake_requests, polled_awake, i2c_errors, spi_errors, spi_retries, stack_used());
+			     polled_ipis, awake_requests, polled_awake, i2c_errors, spi_errors, spi_retries, stack_used(), ipi_rx_max, tmd_resets, deep_sleeps);
 		}
 		if (deadline <= ticks_now())
 			continue;
 		flags = irq_save();
 		if (!wake_flags && wfi_usable) {
+			bool deep = deadline - ticks_now() > SLEEP_MIN_TICKS;
+
 			timer_arm(deadline);
+			/* longer pauses: sleep mode of the SCP, resources of the AP side released */
+			if (deep) {
+				REG32(SCP_AP_RESOURCE) = 0;
+				REG32(SCP_CLK_SLEEP_CTRL) |= EN_SLEEP_CTRL;
+				deep_sleeps++;
+			}
 			__asm volatile("dsb\n wfi");
+			if (deep) {
+				REG32(SCP_CLK_SLEEP_CTRL) &= ~EN_SLEEP_CTRL;
+				REG32(SCP_AP_RESOURCE) = AP_RESOURCE_ACTIVE;
+			}
 		}
 		wake_flags = 0;
 		irq_restore(flags);

@@ -28,7 +28,7 @@ struct share_obj {
 #define TO_AP		((volatile struct share_obj *)OBJ_TO_AP)
 #define FROM_AP		((volatile struct share_obj *)OBJ_FROM_AP)
 
-#define RX_SLOTS	8
+#define RX_SLOTS	4	/* the AP sends one message at a time; at most 2 queued in tests */
 
 static struct {
 	uint32_t id;
@@ -38,7 +38,7 @@ static struct {
 static volatile uint32_t rx_head, rx_tail;
 
 uint32_t ipi_stats[4];
-uint32_t ipi_irqs, awake_requests, polled_ipis, polled_awake;
+uint32_t ipi_irqs, awake_requests, polled_ipis, polled_awake, ipi_rx_max;
 
 void ipi_irq(void)
 {
@@ -58,6 +58,8 @@ void ipi_irq(void)
 				rx[h % RX_SLOTS].data[i] = FROM_AP->payload[i];
 			rx_head = h + 1;
 			ipi_stats[2]++;
+			if (h + 1 - rx_tail > ipi_rx_max)
+				ipi_rx_max = h + 1 - rx_tail;
 		} else {
 			ipi_stats[3]++;
 		}

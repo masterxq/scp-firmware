@@ -24,7 +24,8 @@ SECTIONS
 	} > sram
 	.stack (NOLOAD) : ALIGN(8) {
 		__stack_bottom = .;
-		. += 0x2000;
+		/* measured use below 0.7 KiB (stat line "stack"), three times that */
+		. += 0x800;
 		__stack_top = .;
 	} > sram
 	/DISCARD/ : { *(.ARM.exidx*) *(.comment) }

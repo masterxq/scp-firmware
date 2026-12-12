@@ -84,7 +84,7 @@ bool ipi_poll(uint32_t *id, uint8_t *buf, uint32_t *len);
 void ipi_irq(void);
 void infra_irq(void);
 extern uint32_t ipi_stats[4];
-extern uint32_t ipi_irqs, awake_requests, polled_ipis, polled_awake;
+extern uint32_t ipi_irqs, awake_requests, polled_ipis, polled_awake, ipi_rx_max;
 void ipi_check(void);
 uint32_t stack_used(void);
 void irq_check(void);
@@ -195,6 +195,7 @@ int tmd_read(struct tmd_state *st, bool als, bool prox);
 int tmd_calibrate_offset(int16_t *offset);
 uint32_t tmd_als_period_ms(void);
 uint32_t tmd_als_atime_us(void);
+extern uint32_t tmd_resets;
 
 /* ---- gestures (gesture.c) ---- */
 void gestures_init(void);

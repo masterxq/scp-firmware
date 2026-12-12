@@ -78,6 +78,12 @@
 #define TMD_CAL_TIMEOUT_MS	200
 
 static uint8_t enable, again = TMD_AGAIN_1024X;
+static uint8_t offset_mag, offset_neg;
+static bool offset_valid;
+static uint32_t reads;
+uint32_t tmd_resets;
+
+#define TMD_CHECK_READS		32	/* enable register checked every this many reads */
 
 static int wr(uint8_t reg, uint8_t val)
 {
@@ -155,10 +161,37 @@ int tmd_power(bool als, bool prox)
 	return ret;
 }
 
+/*
+ * A discharge into the sensor can reset the chip: its enable register then
+ * reads 0. Set it up again with the offset it had.
+ */
+static void tmd_check(void)
+{
+	uint8_t en = 0, b[2] = { 0 };
+	uint8_t want = enable;
+
+	if (!want || rd(TMD_ENABLE, &en, 1) || en == want)
+		return;
+	tmd_resets++;
+	hlog("tmd2755: enable %x instead of %x, set up again\n", en, want);
+	if (tmd_init())
+		return;
+	if (offset_valid) {
+		b[0] = offset_mag;
+		b[1] = offset_neg;
+		wr(TMD_POFFSETL, b[0]);
+		wr(TMD_POFFSETH, b[1]);
+	}
+	tmd_power(want & TMD_AEN, want & TMD_PEN);
+}
+
 int tmd_read(struct tmd_state *st, bool als, bool prox)
 {
 	uint8_t b[7];
 	int ret;
+
+	if (++reads % TMD_CHECK_READS == 0)
+		tmd_check();
 
 	ret = rd(TMD_STATUS, b, sizeof(b));
 	if (ret)
@@ -222,7 +255,11 @@ int tmd_calibrate_offset(int16_t *offset)
 		ret = rd(TMD_POFFSETL, b, 2);
 	wr(TMD_STATUS, 0xff);
 	wr(TMD_ENABLE, en);
-	if (!ret)
+	if (!ret) {
 		*offset = (int16_t)(b[1] & 1 ? -b[0] : b[0]);
+		offset_mag = b[0];
+		offset_neg = b[1] & 1;
+		offset_valid = true;
+	}
 	return ret;
 }
