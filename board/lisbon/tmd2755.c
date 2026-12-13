@@ -121,6 +121,9 @@ int tmd_init(void)
 				TMD_AUTO_OFFSET_ADJ | TMD_PROX_AVG_2 },
 		{ TMD_INTENAB, 0 },
 		{ TMD_TEST9, TMD_TEST9_VALUE },
+		/* the chip keeps its offset over a restart of the SCP and of Linux */
+		{ TMD_POFFSETL, 0 },
+		{ TMD_POFFSETH, 0 },
 	};
 	uint8_t id = 0;
 	unsigned int i;
