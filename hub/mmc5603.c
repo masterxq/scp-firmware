@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * MEMSIC MMC5603 magnetometer on SCP I2C0: single measurements started by the
  * hub, with the automatic set/reset of the sensor before each one.

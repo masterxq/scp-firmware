@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * TDK InvenSense ICM-4N607 accelerometer and gyroscope on SCP SPI2 (register
  * map of the ICM-42607 family).

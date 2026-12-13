@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * I2C master of the SCP: MediaTek I2C controller, register layout v2,
  * transfers through the 8 byte FIFO, completion polled.

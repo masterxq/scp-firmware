@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * Minimal test firmware for the MT6785 SCP (Cortex-M4).
  *

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * Host protocol of the sensor hub, as the MediaTek SCP sensor hub driver of
  * Linux speaks it:

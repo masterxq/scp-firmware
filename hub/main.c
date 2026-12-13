@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * Main loop of the SCP sensor hub firmware: messages of the AP, sensor
  * sampling, gesture detection and the event FIFO, then WFI until the next

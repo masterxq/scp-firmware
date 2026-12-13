@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-3-Clause */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Image at SRAM 0x800, below it the loader stub and the IPI share objects. */
 ENTRY(reset_entry)
 

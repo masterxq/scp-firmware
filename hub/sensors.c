@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * Sensors of the hub: requests of the AP and of the gesture engines, sampling
  * on the OS timer, conversion into the units of the host protocol and the

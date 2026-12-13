@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * Image at SRAM 0x800 (below it the boot vector and the IPI share objects),
  * code and data in SRAM; the stack at the end of the used part.

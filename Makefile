@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: GPL-3.0-or-later
 CC      ?= clang
 LD      := $(shell command -v ld.lld 2>/dev/null || command -v ld.lld-22)
 OBJCOPY := $(shell command -v llvm-objcopy 2>/dev/null || echo /usr/lib/llvm-21/bin/llvm-objcopy)

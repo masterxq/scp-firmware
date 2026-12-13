@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * SPI master of the SCP: MediaTek SPI controller (the AP's spi-mt65xx IP with
  * the split timing registers), FIFO mode, chip select by the controller,

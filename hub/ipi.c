@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * IPI with the AP: one share object per direction below the image, in the
  * layout of the MT6785 SCP driver of Linux (id, length, 8 reserved bytes,
