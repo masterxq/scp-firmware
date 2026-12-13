@@ -4,8 +4,7 @@
  */
 #include <stdarg.h>
 
-#include "hub.h"
-#include "regs.h"
+#include "chip.h"
 
 #define WAKE_TIMER_N		0
 

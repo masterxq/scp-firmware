@@ -4,9 +4,7 @@
  * map of the ICM-42607 family).
  */
 #include "hub.h"
-#include "regs.h"
 
-#define ICM_SPI_BUS		2
 #define ICM_READ		BIT(7)
 
 #define ICM_DEVICE_CONFIG	0x01

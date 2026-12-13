@@ -11,8 +11,7 @@
  * request bit in INFRA_IRQ_SET (infracfg), which raises SCP_IRQ_INFRA, and
  * waits until the SCP has cleared it.
  */
-#include "hub.h"
-#include "regs.h"
+#include "chip.h"
 
 #define OBJ_TO_AP		0x5c0
 #define OBJ_FROM_AP		0x6e0

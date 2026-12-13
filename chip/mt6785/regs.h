@@ -8,8 +8,8 @@
  * 0x2/0x3/0x6..0xf reach AP physical memory through the remap windows; the
  * window for the top nibble 0xa maps the AP register space 0x1xxxxxxx.
  */
-#ifndef HUB_REGS_H
-#define HUB_REGS_H
+#ifndef CHIP_REGS_H
+#define CHIP_REGS_H
 
 #include <stdint.h>
 

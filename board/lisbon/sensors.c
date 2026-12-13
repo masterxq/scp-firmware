@@ -9,7 +9,6 @@
  * and distance in cm (0 near, 5 far).
  */
 #include "hub.h"
-#include "regs.h"
 
 #define RATE_ONCHANGE		0xffffff01u
 #define RATE_UNIT		1024u		/* rates are Hz * 1024 */
@@ -54,8 +53,6 @@ static const struct {
 	{ { 1, -1, -1 }, { 0, 1, 2 } },
 	{ { -1, -1, -1 }, { 1, 0, 2 } },
 };
-#define IMU_DIRECTION		0
-#define MAG_DIRECTION		2
 
 struct sensor {
 	uint8_t type;
@@ -556,7 +553,7 @@ int sensor_config_cmd(uint8_t type, uint8_t cmd, uint32_t rate, uint64_t latency
 	}
 }
 
-void sensors_eint(void)
+void board_eint(void)
 {
 	irq_disable(SCP_IRQ_EINT);
 }
@@ -572,7 +569,7 @@ void sensors_init(void)
 	ret = icm_init();
 	sensors[SENSOR_ACCEL].present = !ret;
 	sensors[SENSOR_GYRO].present = !ret;
-	ret = i2c_init(0);
+	ret = i2c_init(MMC_BUS);
 	if (!ret)
 		ret = mmc_init();
 	sensors[SENSOR_MAG].present = !ret;

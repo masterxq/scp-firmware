@@ -7,10 +7,6 @@
  * glass. The light channel switches its gain between 16x, 128x and 1024x.
  */
 #include "hub.h"
-#include "regs.h"
-
-#define TMD_BUS			0
-#define TMD_ADDR		0x39
 
 #define TMD_ENABLE		0x80
 #define   TMD_PON		BIT(0)

@@ -6,8 +6,7 @@
  * stack pointer and reset entry) at SRAM 0, where the core takes its vectors
  * from when the reset is released. The reset entry moves VTOR to the image.
  */
-#include "hub.h"
-#include "regs.h"
+#include "chip.h"
 
 extern uint32_t __bss_start[], __bss_end[], __stack_bottom[], __stack_top[];
 
@@ -73,7 +72,7 @@ static void irq_ipc(void)
 
 static void irq_eint(void)
 {
-	sensors_eint();
+	board_eint();
 }
 
 static void irq_timer0(void)

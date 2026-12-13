@@ -4,8 +4,7 @@
  * the split timing registers), FIFO mode, chip select by the controller,
  * completion polled.
  */
-#include "hub.h"
-#include "regs.h"
+#include "chip.h"
 
 #define SPI_CFG0		0x00	/* CS hold - 1 [15:0], CS setup - 1 [31:16] */
 #define SPI_CFG1		0x04

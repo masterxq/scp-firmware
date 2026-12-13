@@ -4,10 +4,6 @@
  * hub, with the automatic set/reset of the sensor before each one.
  */
 #include "hub.h"
-#include "regs.h"
-
-#define MMC_BUS			0
-#define MMC_ADDR		0x30
 
 #define MMC_XOUT0		0x00	/* x, y, z bits 19:12 and 11:4, then 0x06..0x08 bits 3:0 */
 #define MMC_STATUS1		0x18

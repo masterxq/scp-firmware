@@ -26,7 +26,6 @@
  * data command) are 32-bit words, floats as IEEE 754 single precision.
  */
 #include "hub.h"
-#include "regs.h"
 
 #define TYPE_ORIENT		27
 #define TYPE_FIRST		73

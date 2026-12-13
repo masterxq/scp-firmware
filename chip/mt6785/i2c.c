@@ -3,8 +3,7 @@
  * I2C master of the SCP: MediaTek I2C controller, register layout v2,
  * transfers through the 8 byte FIFO, completion polled.
  */
-#include "hub.h"
-#include "regs.h"
+#include "chip.h"
 
 #define I2C_DATA_PORT		0x00
 #define I2C_SLAVE_ADDR		0x04

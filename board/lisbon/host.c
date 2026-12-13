@@ -16,7 +16,6 @@
  *    sequence holding a single result byte.
  */
 #include "hub.h"
-#include "regs.h"
 
 #define PKT_SIZE		48
 
