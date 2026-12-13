@@ -102,7 +102,7 @@ static void i2c_counts(uint32_t src_khz, uint32_t khz, uint32_t *step, uint32_t 
 static struct {
 	bool valid;
 	uint16_t timing, ltiming, clock_div, ext_conf, hs;
-} i2c_cfg[3];
+} i2c_cfg[CG_I2C_BUSES];
 
 int i2c_init(unsigned int bus)
 {
@@ -110,9 +110,9 @@ int i2c_init(unsigned int bus)
 	uint32_t period = I2C_SPEED_KHZ * 50;	/* half period, scaled per phase */
 	uint32_t hstep, hsample, lstep, lsample;
 
-	if (bus > 2)
+	if (bus >= CG_I2C_BUSES)
 		return -ERR_ARG;
-	REG32(SCP_CLK_GATE) |= CG_I2C_M | CG_I2C_B;
+	REG32(SCP_CLK_GATE) |= CG_I2C_M | CG_I2C_B | CG_I2C(bus);
 	/* computed, not taken over: reads of these registers are not reliable */
 	if (!i2c_cfg[bus].valid) {
 		i2c_counts(src, period / I2C_HIGH_PERCENT, &hstep, &hsample);
@@ -149,7 +149,7 @@ int i2c_xfer(unsigned int bus, uint8_t addr, const uint8_t *w, unsigned int wlen
 	uint16_t st;
 	unsigned int i;
 
-	if (bus > 2 || wlen > I2C_FIFO_SIZE || rlen > I2C_FIFO_SIZE || !(wlen || rlen))
+	if (bus >= CG_I2C_BUSES || wlen > I2C_FIFO_SIZE || rlen > I2C_FIFO_SIZE || !(wlen || rlen))
 		return -ERR_ARG;
 
 	wr(bus, I2C_FIFO_ADDR_CLR, 1);

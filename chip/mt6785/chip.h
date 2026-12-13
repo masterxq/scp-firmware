@@ -68,6 +68,8 @@ void wdt_start(uint32_t seconds);
 void wdt_kick(void);
 void timer_irq(void);
 void sys_init(void);
+void clock_init(void);			/* oscillators, core and bus clocks (clock.c) */
+extern uint32_t clock_mhz;		/* core clock */
 extern volatile uint32_t wake_flags;
 #define WAKE_TIMER		BIT(0)
 #define WAKE_IPI		BIT(1)

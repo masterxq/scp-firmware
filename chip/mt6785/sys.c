@@ -331,9 +331,24 @@ void wdt_kick(void)
 	REG32(SCP_WDT_KICK) = WDT_KICK;
 }
 
+/* the windows the firmware uses: DRAM of the AP at 0x8xxxxxxx, AP registers at 0xaxxxxxxx */
+static void remap_init(void)
+{
+	static const uint8_t win[][2] = { { 0x8, 0x8 }, { 0xa, 0x1 } };
+	uint32_t v = REG32(SCP_REMAP_CFG1);
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(win); i++)
+		v = (v & ~(REMAP_FIELD_MASK << REMAP_CFG1_SHIFT(win[i][0]))) |
+		    (uint32_t)win[i][1] << REMAP_CFG1_SHIFT(win[i][0]);
+	REG32(SCP_REMAP_CFG1) = v;
+}
+
 void sys_init(void)
 {
+	remap_init();
 	timer_init();
+	clock_init();
 }
 
 static void irq_regs_log(const char *what)
