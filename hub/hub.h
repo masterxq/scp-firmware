@@ -51,6 +51,8 @@ uint32_t cycles(void);
 void udelay(uint32_t us);
 void mdelay(uint32_t ms);
 void timer_arm(uint64_t deadline);	/* wake the main loop at this tick */
+void wdt_start(uint32_t seconds);
+void wdt_kick(void);
 void timer_irq(void);
 extern volatile uint32_t wake_flags;
 #define WAKE_TIMER		BIT(0)

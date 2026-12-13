@@ -31,7 +31,7 @@ HUB_OBJ := $(patsubst hub/%.c,$(OUT)/hub/%.o,$(HUB_SRC))
 HUB_CFLAGS := --target=thumbv7em-none-eabihf -mcpu=cortex-m4 -mthumb -mfloat-abi=hard \
 	      -mfpu=fpv4-sp-d16 -O2 -ffreestanding -fno-builtin -nostdlib -Wall -Wextra \
 	      -Werror -Wdouble-promotion -ffunction-sections -fdata-sections \
-	      -fno-strict-aliasing
+	      -fno-strict-aliasing $(HUB_DEFS)
 
 hub: $(OUT)/scp-hub.bin
 

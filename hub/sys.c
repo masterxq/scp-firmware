@@ -317,6 +317,21 @@ void hlog(const char *fmt, ...)
 	irq_restore(flags);
 }
 
+/* (re)start the watchdog with a timeout in seconds; stops one left by an earlier firmware */
+void wdt_start(uint32_t seconds)
+{
+	uint32_t timeout = MIN(seconds * WDT_HZ, WDT_TIMEOUT);
+
+	REG32(SCP_WDT_CFG) = timeout;
+	REG32(SCP_WDT_CFG) = timeout | WDT_EN;
+	REG32(SCP_WDT_KICK) = WDT_KICK;
+}
+
+void wdt_kick(void)
+{
+	REG32(SCP_WDT_KICK) = WDT_KICK;
+}
+
 void sys_init(void)
 {
 	timer_init();

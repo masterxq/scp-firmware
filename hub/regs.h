@@ -35,10 +35,17 @@
 #define   GIPC_IPC0		BIT(0)
 #define   GIPC_AWAKE		BIT(2)	/* AP has taken the last SCP message */
 #define SCP_GPR(n)		(SCP_CFG_BASE + 0x50 + 4 * (n))
+/*
+ * Watchdog: counts the timeout (ticks of its clock, at most 0xfffff) down
+ * while enabled, a write of WDT_KICK starts it again. On expiry the AP gets
+ * HOST_INT_WDT. A write of the configuration with WDT_EN clear stops it.
+ */
 #define SCP_WDT_CFG		(SCP_CFG_BASE + 0x84)
 #define   WDT_EN		BIT(31)
 #define   WDT_TIMEOUT		GENMASK(19, 0)
+#define   WDT_HZ		32768u	/* clock of the timeout */
 #define SCP_WDT_KICK		(SCP_CFG_BASE + 0x88)
+#define   WDT_KICK		BIT(0)
 #define SCP_SECURE_CTRL		(SCP_CFG_BASE + 0xe0)
 #define SCP_SYS_CTRL		(SCP_CFG_BASE + 0xe4)
 #define SCP_SLEEP_STATUS	(SCP_CFG_BASE + 0x114)

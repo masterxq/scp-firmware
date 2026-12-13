@@ -78,10 +78,23 @@ static uint8_t icm_odr_code(uint32_t mhz, uint8_t max)
 	return code;
 }
 
-/* low pass filter of the low noise mode, roughly a quarter of the data rate */
+/*
+ * Bandwidth of the low pass filter of the low noise mode (UI_FILT_BW: 1 180 Hz,
+ * 3 73 Hz, 5 34 Hz, 7 16 Hz): about a third of the data rate, below the
+ * Nyquist frequency down to 50 Hz.
+ */
+#define ICM_BW_180HZ		1
+#define ICM_BW_73HZ		3
+#define ICM_BW_34HZ		5
+#define ICM_BW_16HZ		7
+
 static uint8_t icm_filt_bw(uint8_t code)
 {
-	return code <= 7 ? 1 : code <= 9 ? code - 5 : code == 10 ? 6 : 7;
+	if (code <= 7)		/* 400 Hz and faster */
+		return ICM_BW_180HZ;
+	if (code == 8)		/* 200 Hz */
+		return ICM_BW_73HZ;
+	return code == 9 ? ICM_BW_34HZ : ICM_BW_16HZ;
 }
 
 int icm_init(void)

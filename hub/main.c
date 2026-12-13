@@ -25,6 +25,8 @@ static uint32_t deep_sleeps;
 #define POLL_TICKS		(OSTIMER_HZ / 50)
 #define SLEEP_MIN_TICKS		(OSTIMER_HZ / 200)	/* 5 ms */
 #define STAT_TICKS		((uint64_t)OSTIMER_HZ * 10)
+/* the loop runs at least every POLL_TICKS; far longer means it hangs */
+#define WDT_SECONDS		10
 
 void main(void)
 {
@@ -37,6 +39,10 @@ void main(void)
 		.buf_maxlen = sizeof(log_ring.buf),
 	};
 
+#ifdef WDT_TEST_STOP_S
+	uint64_t started = ticks_now();
+#endif
+
 	log_init();
 	hlog("resources: ap %x bus %x sys %x secure %x clk en %x spi bck %x bclk %x\n",
 	     REG32(SCP_CFG_BASE + 0x04), REG32(SCP_CFG_BASE + 0x08), REG32(SCP_CFG_BASE + 0xe4),
@@ -45,8 +51,8 @@ void main(void)
 	hlog("scp hub firmware %u, clk sel %x div %x gate %x\n", FW_VERSION,
 	     (unsigned int)REG32(SCP_CLK_SEL), (unsigned int)REG32(SCP_CLK_DIV_SEL),
 	     (unsigned int)REG32(SCP_CLK_GATE));
-	/* the watchdog may still run from an earlier firmware */
-	REG32(SCP_WDT_CFG) = 0;
+	/* restarted here: it may still run from an earlier firmware */
+	wdt_start(WDT_SECONDS);
 	REG32(SCP_AP_RESOURCE) = AP_RESOURCE_ACTIVE;
 	sys_init();
 	ipi_init();
@@ -63,6 +69,13 @@ void main(void)
 		uint64_t now, deadline;
 		uint32_t flags;
 
+#ifdef WDT_TEST_STOP_S
+		/* test build: let the watchdog expire this long after the start */
+		if (ticks_now() - started < (uint64_t)OSTIMER_HZ * WDT_TEST_STOP_S)
+			wdt_kick();
+#else
+		wdt_kick();
+#endif
 		ipi_check();
 		while (ipi_poll(&id, msg, &len))
 			host_ipi(id, msg, len);

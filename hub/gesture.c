@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
- * Gesture sensors (Android sensor types 27 and 73..82). Detected here:
+ * Gesture sensors (Android sensor types 27 and 73..82). Both detectors work on
+ * the mean of the samples over fixed periods, so they see the same input at
+ * every rate the sensors run at.
  *
- * camgest (76): two quick twists of the wrist, i.e. the angular rate about
- * the long axis (y) changes its sign at least three times with a peak above
- * the twist rate, all within the twist window, while gravity lies mostly
- * along the long axis (the device is held up or down, not flat).
+ * camgest (76): two twists of the wrist, i.e. three half turns about the
+ * long axis (y) in alternating directions. A half turn counts once the
+ * rotation of its samples at or above TWIST_COUNT_DPS adds up to
+ * TWIST_HALF_DEG, one sample reached TWIST_PEAK_DPS and it lasted at least
+ * TWIST_MIN_PERIODS; each half turn has to follow the previous one within
+ * TWIST_MAX_PERIODS. The event carries the duration and the position of the
+ * device before the last half turn (gravity along y, thresholds from the
+ * parameter block).
  *
- * chopchop (77): two chopping strokes: two peaks of the acceleration
- * magnitude, the first above the first threshold, the second above the
- * second one, at most max_gap apart; at each peak the acceleration points
- * mostly across the screen (share of x/y at most max_xy) and the device
- * does not turn faster than max_rotation.
+ * chopchop (77): a chopping movement across the screen (x): three peaks of
+ * the acceleration along x with alternating signs, each within max_gap of
+ * the previous one; the first and the third reach the first threshold, the
+ * middle one the second threshold, a share of the first peak and more than
+ * a share of the acceleration along y. While such a movement is followed,
+ * the gyroscope runs and the turn about the long axis may not exceed
+ * max_turn (twisting is not chopping). After an event, max_gap passes before
+ * the next movement is followed.
  *
  * The other types are accepted and stay silent. Parameter blocks (config
  * data command) are 32-bit words, floats as IEEE 754 single precision.
@@ -30,46 +39,94 @@
 #define CMD_FLUSH		2
 #define CMD_CFG_DATA		3
 
-/* rates of the sensors used by the detectors, Hz * 1024 */
-#define GESTURE_ACCEL_RATE	(100 * 1024)
-#define GESTURE_GYRO_RATE	(100 * 1024)
-
-#define MS_TICKS(ms)		((uint64_t)(ms) * (OSTIMER_HZ / 1000))
-
 /* units of the samples */
 #define ACCEL_PER_MS2		1000.0f		/* m/s^2 * 1000 */
 #define GYRO_PER_DPS		131000.0f	/* deg/s * 131000 */
 
-static struct {
-	float down, up;		/* gravity along y (m/s^2) at or beyond which a twist counts */
-	float rate;		/* deg/s */
-	uint64_t window;
-	uint64_t pause;		/* no new detection right after one */
-	int last_sign;
-	unsigned int peaks;
-	uint64_t first, last_event;
-	float gravity_y;
-} twist = {
-	.down = -4.0f, .up = 4.0f, .rate = 200.0f,
-	.window = MS_TICKS(1200), .pause = MS_TICKS(1500),
+#define RATE_UNIT		1024u		/* sensor rates are Hz * 1024 */
+
+/* a gap of this many periods in the samples starts the averaging again */
+#define AVG_MAX_GAP		8
+
+/* chopchop: periods of 10 ms */
+#define CHOP_HZ			100
+#define CHOP_MS			(1000 / CHOP_HZ)
+
+/* camgest: periods of 40 ms */
+#define TWIST_HZ		25
+#define TWIST_MS		(1000 / TWIST_HZ)
+#define TWIST_COUNT_DPS		244.0f	/* slower samples do not add to a half turn */
+#define TWIST_PEAK_DPS		610.0f
+#define TWIST_HALF_DEG		55.0f
+#define TWIST_MIN_PERIODS	2
+#define TWIST_MAX_PERIODS	15
+#define TWIST_HALVES		3
+/* position of the device: gravity along y over this window before the last half turn */
+#define POS_FROM_MS		425
+#define POS_TO_MS		175
+#define POS_MAX_SPAN		14.7f	/* m/s^2, steadier than this */
+#define POS_SAMPLES		32
+#define POS_UNKNOWN		0
+#define POS_DOWN		1
+#define POS_LEVEL		2
+#define POS_UP			3
+
+#define MS_TICKS(ms)		((uint64_t)(ms) * (OSTIMER_HZ / 1000))
+
+/* mean of the samples over periods of a fixed length */
+struct avg {
+	uint64_t period;	/* ticks */
+	uint64_t end;		/* end of the current period, 0: not started */
+	float sum[3];
+	uint32_t n;
 };
 
 static struct {
-	float max_rotation;	/* deg/s */
-	uint64_t max_gap;
+	float down, up;		/* gravity along y (m/s^2) below/above which the device is down/up */
+	struct avg gyro, accel;
+	int dir;		/* direction of the current half turn: 1, -1, 0 none yet */
+	unsigned int halves;
+	float angle;		/* deg, of the current half turn */
+	bool peak;
+	unsigned int periods;	/* in the current half turn */
+	unsigned int since;	/* since the last half turn ended */
+	unsigned int duration;	/* periods since the first half turn started */
+	uint64_t half_start;	/* ticks */
+	struct {
+		float y;
+		uint32_t ticks;	/* low word of the tick counter */
+	} pos[POS_SAMPLES];
+	unsigned int pos_next;
+} twist = {
+	.down = -4.0f, .up = 3.0f,
+	.gyro.period = OSTIMER_HZ / TWIST_HZ, .accel.period = OSTIMER_HZ / TWIST_HZ,
+};
+
+enum chop_state {
+	CHOP_IDLE,		/* wait for the first peak */
+	CHOP_FIRST,		/* first peak seen, wait for the opposite one */
+	CHOP_SECOND,		/* wait for the third peak */
+	CHOP_DONE,		/* event sent, wait for max_gap */
+};
+
+static struct {
+	float max_turn;		/* deg */
+	uint32_t max_gap;	/* ms */
 	float first, second;	/* m/s^2 */
-	float min_share;	/* second peak at least this share of the first */
-	float max_xy;
+	float min_share;	/* middle peak against the first one */
+	float min_ratio;	/* middle peak against the acceleration along y */
 	bool gyroless;
-	uint64_t min_gap, pause;
-	/* state: 0 wait for the first stroke, 1 in the first peak, 2 wait for the second */
-	unsigned int state;
-	float peak;
-	uint64_t t1, last_event;
-	float rotation;		/* last angular rate magnitude, deg/s */
+	struct avg accel, gyro;
+	enum chop_state state;
+	uint32_t elapsed;	/* ms in the current state */
+	float prev, rise;	/* last value along x, change of its magnitude before */
+	float ref;		/* value of the last peak */
+	bool follow;		/* gyroscope on, turn summed up */
+	float turn;		/* deg */
 } chop = {
-	.max_rotation = 400.0f, .max_gap = MS_TICKS(400), .first = 35.0f, .second = 28.0f,
-	.min_share = 0.3f, .max_xy = 0.5f, .min_gap = MS_TICKS(80), .pause = MS_TICKS(1500),
+	.max_turn = 108.0f, .max_gap = 350, .first = 36.0f, .second = 24.0f,
+	.min_share = 0.1f, .min_ratio = 0.2f,
+	.accel.period = OSTIMER_HZ / CHOP_HZ, .gyro.period = OSTIMER_HZ / CHOP_HZ,
 };
 
 static uint32_t enabled;	/* bit per type - TYPE_FIRST */
@@ -84,12 +141,9 @@ static float word_float(int32_t w)
 	return u.f;
 }
 
-static float sqrtf_(float x)
+static float absf(float x)
 {
-	float r;
-
-	__asm("vsqrt.f32 %0, %1" : "=t"(r) : "t"(x));
-	return r;
+	return x < 0.0f ? -x : x;
 }
 
 bool gesture_type(uint8_t type)
@@ -102,22 +156,246 @@ static bool is_on(uint8_t type)
 	return type >= TYPE_FIRST && (enabled & BIT(type - TYPE_FIRST));
 }
 
-static void report(uint8_t type, uint64_t ticks)
+static void avg_reset(struct avg *a)
 {
-	int32_t v[1] = { 1 };
+	a->end = 0;
+	a->n = 0;
+	a->sum[0] = a->sum[1] = a->sum[2] = 0.0f;
+}
 
+/*
+ * Add a sample; true with the mean of the previous period in out when the
+ * sample is the first one past the end of that period.
+ */
+static bool avg_add(struct avg *a, uint64_t t, const float *v, float *out)
+{
+	bool done = false;
+	unsigned int i;
+
+	if (a->end && t >= a->end + AVG_MAX_GAP * a->period)
+		avg_reset(a);
+	if (!a->end)
+		a->end = t + a->period;
+	if (t >= a->end) {
+		if (a->n) {
+			for (i = 0; i < 3; i++) {
+				out[i] = a->sum[i] / (float)a->n;
+				a->sum[i] = 0.0f;
+			}
+			a->n = 0;
+			done = true;
+		}
+		while (a->end <= t)
+			a->end += a->period;
+	}
+	for (i = 0; i < 3; i++)
+		a->sum[i] += v[i];
+	a->n++;
+	return done;
+}
+
+static void report(uint8_t type, uint64_t ticks, const int32_t *v, unsigned int n)
+{
 	hlog("gesture %u\n", type);
-	host_event(type - 1, ACTION_DATA, ticks, v, 1, 0, true);
+	host_event(type - 1, ACTION_DATA, ticks, v, n, 0, true);
 }
 
 static void update_requests(void)
 {
-	bool need = is_on(TYPE_CAMGEST) || is_on(TYPE_CHOPCHOP);
-	bool gyro = is_on(TYPE_CAMGEST) || (is_on(TYPE_CHOPCHOP) && !chop.gyroless);
+	bool twist_on = is_on(TYPE_CAMGEST), chop_on = is_on(TYPE_CHOPCHOP);
+	uint32_t accel = 0, gyro = 0;
 
-	sensor_request(SENSOR_ACCEL, USER_GESTURE, need ? GESTURE_ACCEL_RATE : 0, 0);
-	sensor_request(SENSOR_GYRO, USER_GESTURE, gyro ? GESTURE_GYRO_RATE : 0, 0);
+	if (twist_on) {
+		accel = TWIST_HZ * RATE_UNIT;
+		gyro = TWIST_HZ * RATE_UNIT;
+	}
+	if (chop_on)
+		accel = CHOP_HZ * RATE_UNIT;
+	if (chop_on && chop.follow)
+		gyro = CHOP_HZ * RATE_UNIT;
+	sensor_request(SENSOR_ACCEL, USER_GESTURE, accel, 0);
+	sensor_request(SENSOR_GYRO, USER_GESTURE, gyro, 0);
 }
+
+/* ---- camgest ---- */
+
+static void twist_reset(void)
+{
+	twist.dir = 0;
+	twist.halves = 0;
+	twist.angle = 0.0f;
+	twist.peak = false;
+	twist.periods = 0;
+	twist.since = 0;
+	twist.duration = 0;
+}
+
+static int twist_position(void)
+{
+	uint32_t from = (uint32_t)(twist.half_start - MS_TICKS(POS_FROM_MS));
+	uint32_t len = (uint32_t)MS_TICKS(POS_FROM_MS - POS_TO_MS);
+	float sum = 0.0f, lo = 0.0f, hi = 0.0f, mean;
+	unsigned int i, n = 0;
+
+	for (i = 0; i < POS_SAMPLES; i++) {
+		float y = twist.pos[i].y;
+
+		if (!twist.pos[i].ticks || twist.pos[i].ticks - from > len)
+			continue;
+		lo = n ? MIN(lo, y) : y;
+		hi = n ? MAX(hi, y) : y;
+		sum += y;
+		n++;
+	}
+	if (n <= 2 || hi - lo >= POS_MAX_SPAN)
+		return POS_UNKNOWN;
+	mean = sum / (float)n;
+	if (mean > twist.up)
+		return POS_UP;
+	return mean < twist.down ? POS_DOWN : POS_LEVEL;
+}
+
+static void twist_accel(uint64_t t, const float *a)
+{
+	twist.pos[twist.pos_next].y = a[1];
+	twist.pos[twist.pos_next].ticks = (uint32_t)t | 1;
+	twist.pos_next = (twist.pos_next + 1) % POS_SAMPLES;
+}
+
+static void twist_gyro(uint64_t t, const float *w)
+{
+	float rate = w[1];
+	int sign = rate > 0.0f ? 1 : -1;
+	bool fast = absf(rate) >= TWIST_COUNT_DPS;
+
+	if (twist.duration)
+		twist.duration++;
+	twist.since++;
+	if (twist.angle > 0.0f)
+		twist.periods++;
+	if (twist.since > TWIST_MAX_PERIODS)
+		twist_reset();
+
+	if (!fast) {
+		/* a slow sample in the direction of the half turn may still end it */
+		if (!twist.dir || sign != twist.dir || rate == 0.0f)
+			return;
+	} else {
+		if (twist.dir && sign != twist.dir) {
+			/* the other way: a new movement, unless the half turn just began */
+			if (twist.angle <= 0.0f || twist.periods <= TWIST_MIN_PERIODS)
+				return;
+			twist_reset();
+		}
+		if (twist.angle <= 0.0f) {
+			twist.periods = 1;
+			if (!twist.dir) {
+				twist.since = 1;
+				twist.duration = 1;
+				twist.dir = sign;
+			}
+			twist.half_start = t;
+		}
+		if (absf(rate) > TWIST_PEAK_DPS)
+			twist.peak = true;
+		twist.angle += absf(rate) * (float)TWIST_MS / 1000.0f;
+	}
+
+	if (twist.angle <= TWIST_HALF_DEG || twist.periods < TWIST_MIN_PERIODS || !twist.peak)
+		return;
+	/* half turn done, the next one goes the other way */
+	twist.dir = -twist.dir;
+	twist.angle = 0.0f;
+	twist.peak = false;
+	twist.periods = 0;
+	twist.since = 0;
+	if (++twist.halves == TWIST_HALVES) {
+		int32_t v[3] = { 1, (int32_t)(twist.duration * TWIST_MS), twist_position() };
+
+		twist_reset();
+		report(TYPE_CAMGEST, t, v, 3);
+	}
+}
+
+/* ---- chopchop ---- */
+
+static void chop_follow(bool on)
+{
+	bool was = chop.follow;
+
+	chop.follow = on && !chop.gyroless;
+	if (chop.follow == was)
+		return;
+	chop.turn = 0.0f;
+	avg_reset(&chop.gyro);
+	update_requests();
+}
+
+static void chop_reset(void)
+{
+	chop.state = CHOP_IDLE;
+	chop.elapsed = 0;
+	chop.prev = chop.rise = chop.ref = 0.0f;
+	chop_follow(false);
+}
+
+static void chop_gyro(const float *w)
+{
+	if (chop.follow)
+		chop.turn += absf(w[1]) * (float)CHOP_MS / 1000.0f;
+}
+
+static void chop_accel(uint64_t t, const float *a)
+{
+	float x = a[0], mag = absf(x);
+	/* the previous value was a peak of the magnitude */
+	bool peak = chop.rise > 0.0f && mag - absf(chop.prev) <= 0.0f;
+	bool opposite = (chop.ref < 0.0f && x > 0.0f) || (chop.ref > 0.0f && x < 0.0f);
+
+	chop.elapsed += CHOP_MS;
+	if (chop.elapsed > chop.max_gap || (chop.follow && chop.turn > chop.max_turn)) {
+		chop.state = CHOP_IDLE;
+		chop.elapsed = 0;
+		chop.ref = 0.0f;
+		chop_follow(false);
+	}
+
+	switch (chop.state) {
+	case CHOP_IDLE:
+		if (mag >= chop.first && peak) {
+			chop.state = CHOP_FIRST;
+			chop.elapsed = 0;
+			chop.ref = chop.prev;
+			chop_follow(true);
+		}
+		break;
+	case CHOP_FIRST:
+		if (mag >= chop.second && opposite && peak &&
+		    mag >= chop.min_share * absf(chop.ref) && mag > chop.min_ratio * absf(a[1])) {
+			chop.state = CHOP_SECOND;
+			chop.elapsed = 0;
+			chop.ref = chop.prev;
+		}
+		break;
+	case CHOP_SECOND:
+		if (mag >= chop.first && opposite && peak) {
+			int32_t v[1] = { 1 };
+
+			chop.state = CHOP_DONE;
+			chop.elapsed = 0;
+			chop.ref = 0.0f;
+			chop_follow(false);
+			report(TYPE_CHOPCHOP, t, v, 1);
+		}
+		break;
+	case CHOP_DONE:
+		break;
+	}
+	chop.rise = mag - absf(chop.prev);
+	chop.prev = x;
+}
+
+/* ---- configuration and samples ---- */
 
 static void config(uint8_t type, const int32_t *d, unsigned int n)
 {
@@ -125,13 +403,14 @@ static void config(uint8_t type, const int32_t *d, unsigned int n)
 		twist.down = word_float(d[0]);
 		twist.up = word_float(d[1]);
 	} else if (type == TYPE_CHOPCHOP && n >= 7) {
-		chop.max_rotation = word_float(d[0]);
-		chop.max_gap = MS_TICKS((uint32_t)d[1]);
+		chop.max_turn = word_float(d[0]);
+		chop.max_gap = (uint32_t)d[1];
 		chop.first = word_float(d[2]);
 		chop.second = word_float(d[3]);
 		chop.min_share = word_float(d[4]);
-		chop.max_xy = word_float(d[5]);
+		chop.min_ratio = word_float(d[5]);
 		chop.gyroless = d[6] & 0xff;
+		chop_reset();
 	}
 }
 
@@ -152,94 +431,38 @@ int gesture_config_cmd(uint8_t type, uint8_t cmd, const int32_t *data, unsigned 
 	default:
 		return 0;
 	}
-	twist.peaks = 0;
-	chop.state = 0;
+	if (type == TYPE_CAMGEST) {
+		twist_reset();
+		avg_reset(&twist.gyro);
+		avg_reset(&twist.accel);
+		memset(twist.pos, 0, sizeof(twist.pos));
+	} else if (type == TYPE_CHOPCHOP) {
+		chop_reset();
+		avg_reset(&chop.accel);
+	}
 	update_requests();
 	return 0;
 }
 
-static void twist_gyro(const struct sample *s)
-{
-	float wy = (float)s->v[1] / GYRO_PER_DPS;
-	int sign = wy > twist.rate ? 1 : wy < -twist.rate ? -1 : 0;
-
-	if (!sign || sign == twist.last_sign)
-		return;
-	if (twist.gravity_y < twist.up && twist.gravity_y > twist.down) {
-		twist.peaks = 0;
-		twist.last_sign = 0;
-		return;
-	}
-	if (!twist.peaks || s->ticks - twist.first > twist.window) {
-		twist.peaks = 0;
-		twist.first = s->ticks;
-	}
-	twist.last_sign = sign;
-	if (++twist.peaks >= 3) {
-		twist.peaks = 0;
-		twist.last_sign = 0;
-		if (s->ticks - twist.last_event > twist.pause) {
-			twist.last_event = s->ticks;
-			report(TYPE_CAMGEST, s->ticks);
-		}
-	}
-}
-
-static void chop_accel(const struct sample *s)
-{
-	float x = (float)s->v[0] / ACCEL_PER_MS2, y = (float)s->v[1] / ACCEL_PER_MS2;
-	float z = (float)s->v[2] / ACCEL_PER_MS2;
-	float mag = sqrtf_(x * x + y * y + z * z);
-	float xy = sqrtf_(x * x + y * y);
-	bool stroke = mag > 0.0f && xy <= chop.max_xy * mag &&
-		      (chop.gyroless || chop.rotation <= chop.max_rotation);
-
-	if (chop.state == 2 && s->ticks - chop.t1 > chop.max_gap)
-		chop.state = 0;
-	switch (chop.state) {
-	case 0:
-		if (stroke && mag >= chop.first) {
-			chop.state = 1;
-			chop.peak = mag;
-			chop.t1 = s->ticks;
-		}
-		break;
-	case 1:
-		/* follow the first peak until it falls below half its height */
-		if (mag > chop.peak) {
-			chop.peak = mag;
-			chop.t1 = s->ticks;
-		} else if (mag < chop.peak / 2.0f) {
-			chop.state = 2;
-		}
-		break;
-	case 2:
-		if (stroke && mag >= chop.second && mag >= chop.min_share * chop.peak &&
-		    s->ticks - chop.t1 >= chop.min_gap) {
-			chop.state = 0;
-			if (s->ticks - chop.last_event > chop.pause) {
-				chop.last_event = s->ticks;
-				report(TYPE_CHOPCHOP, s->ticks);
-			}
-		}
-		break;
-	}
-}
-
 void gestures_sample(enum sensor_id id, const struct sample *s)
 {
-	if (id == SENSOR_ACCEL) {
-		/* slow gravity estimate along y for the twist */
-		twist.gravity_y += ((float)s->v[1] / ACCEL_PER_MS2 - twist.gravity_y) * 0.1f;
-		if (is_on(TYPE_CHOPCHOP))
-			chop_accel(s);
-	} else if (id == SENSOR_GYRO) {
-		float x = (float)s->v[0] / GYRO_PER_DPS, y = (float)s->v[1] / GYRO_PER_DPS;
-		float z = (float)s->v[2] / GYRO_PER_DPS;
+	float v[3], m[3];
+	unsigned int i;
 
-		chop.rotation = sqrtf_(x * x + y * y + z * z);
-		if (is_on(TYPE_CAMGEST))
-			twist_gyro(s);
+	if (id == SENSOR_ACCEL) {
+		for (i = 0; i < 3; i++)
+			v[i] = (float)s->v[i] / ACCEL_PER_MS2;
+		if (is_on(TYPE_CHOPCHOP) && avg_add(&chop.accel, s->ticks, v, m))
+			chop_accel(s->ticks, m);
+		if (is_on(TYPE_CAMGEST) && avg_add(&twist.accel, s->ticks, v, m))
+			twist_accel(s->ticks, m);
+	} else if (id == SENSOR_GYRO) {
+		for (i = 0; i < 3; i++)
+			v[i] = (float)s->v[i] / GYRO_PER_DPS;
+		if (chop.follow && avg_add(&chop.gyro, s->ticks, v, m))
+			chop_gyro(m);
+		if (is_on(TYPE_CAMGEST) && avg_add(&twist.gyro, s->ticks, v, m))
+			twist_gyro(s->ticks, m);
 	}
 }
 
