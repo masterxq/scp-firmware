@@ -1,0 +1,21 @@
+Source: scp-firmware
+Section: kernel
+Priority: optional
+Maintainer: masterxq <masterxq@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), clang, lld, llvm
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/masterxq/scp-firmware
+
+Package: tuxling-scp-firmware-lisbon
+Architecture: all
+Depends: ${misc:Depends}
+Description: free SCP sensor hub firmware for the Motorola moto g60s (lisbon)
+ Firmware for the SCP (Cortex-M4F) of the MediaTek MT6785 that runs the sensor
+ hub of lisbon in place of the vendor firmware: accelerometer, gyroscope,
+ magnetometer, light and proximity sensor, their calibration and the gestures,
+ with the host protocol of the vendor sensor hub.
+ .
+ Installs the firmware as /usr/lib/firmware/lisbon/scp-hub.bin and makes
+ mtk_scp start it (module parameter mt6785_firmware); without this package the
+ vendor firmware runs.

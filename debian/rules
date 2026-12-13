@@ -1,0 +1,17 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) BOARD=lisbon CC=clang
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	$(MAKE) test CC=clang
+endif
+
+override_dh_auto_install:
+	install -D -m 644 build/lisbon/scp-hub.bin \
+		debian/tuxling-scp-firmware-lisbon/usr/lib/firmware/lisbon/scp-hub.bin
+	install -D -m 644 board/lisbon/modprobe.conf \
+		debian/tuxling-scp-firmware-lisbon/usr/lib/modprobe.d/tuxling-scp-firmware-lisbon.conf
