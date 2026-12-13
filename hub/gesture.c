@@ -124,7 +124,7 @@ static struct {
 	bool follow;		/* gyroscope on, turn summed up */
 	float turn;		/* deg */
 } chop = {
-	.max_turn = 108.0f, .max_gap = 350, .first = 36.0f, .second = 24.0f,
+	.max_turn = 110.0f, .max_gap = 350, .first = 35.0f, .second = 25.0f,
 	.min_share = 0.1f, .min_ratio = 0.2f,
 	.accel.period = OSTIMER_HZ / CHOP_HZ, .gyro.period = OSTIMER_HZ / CHOP_HZ,
 };
