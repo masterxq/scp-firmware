@@ -37,7 +37,7 @@ static struct {
 static volatile uint32_t rx_head, rx_tail;
 
 uint32_t ipi_stats[4];
-uint32_t ipi_irqs, awake_requests, polled_ipis, polled_awake, ipi_rx_max;
+uint32_t ipi_irqs, awake_requests, polled_ipis, ipi_rx_max;
 
 void ipi_irq(void)
 {
@@ -133,7 +133,12 @@ void ipi_init(void)
 	irq_enable(SCP_IRQ_INFRA);
 }
 
-/* fallback while the interrupt lines are unproven: look at both request registers */
+/*
+ * Fallback for a missed IPI interrupt: look at the request register of the SCP. Runs in every
+ * pass of the main loop, so it must not touch AP registers: while the AP sleeps, one read of
+ * infracfg stalls the core for up to 600 ms, and the sensors miss their samples. Awake requests
+ * therefore arrive by SCP_IRQ_INFRA only.
+ */
 void ipi_check(void)
 {
 	uint32_t flags = irq_save();
@@ -145,13 +150,6 @@ void ipi_check(void)
 		ipi_irq();
 		ipi_irqs--;
 		polled_ipis++;
-	}
-	if (REG32(AP_INFRA_IRQ_SET) & INFRA_IRQ_REQ_MASK) {
-		if (!polled_awake)
-			hlog("awake polled: intc st %x / %x nvic pend %x %x\n", REG32(SCP_INTC_STATUS),
-			     REG32(SCP_INTC_STATUS_MSB), REG32(NVIC_ISPR(0)), REG32(NVIC_ISPR(1)));
-		infra_irq();
-		polled_awake++;
 	}
 	irq_restore(flags);
 }
