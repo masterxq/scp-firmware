@@ -73,13 +73,17 @@
 #define TMD_ALS_MAX		(55 * 1024 - 1)
 #define TMD_CAL_TIMEOUT_MS	200
 
-static uint8_t enable, again = TMD_AGAIN_1024X;
+static uint8_t enable;			/* ENABLE as requested */
+static bool enable_written;		/* the chip took it */
+static bool configured;			/* the chip holds the setup below */
+static uint8_t again = TMD_AGAIN_1024X;
+static bool again_written;
 static uint8_t offset_mag, offset_neg;
 static bool offset_valid;
 static uint32_t reads;
 uint32_t tmd_resets;
 
-#define TMD_CHECK_READS		32	/* enable register checked every this many reads */
+#define TMD_CHECK_READS		32	/* chip checked for a reset every this many reads */
 
 static int wr(uint8_t reg, uint8_t val)
 {
@@ -99,10 +103,14 @@ static uint32_t tmd_gain_x10(uint8_t code)
 
 static int tmd_cfg1(void)
 {
-	return wr(TMD_CFG1, (TMD_PGAIN2 << TMD_PGAIN2_SHIFT) | again);
+	int ret = wr(TMD_CFG1, (TMD_PGAIN2 << TMD_PGAIN2_SHIFT) | again);
+
+	again_written = !ret;
+	return ret;
 }
 
-int tmd_init(void)
+/* all registers of the chip, with the light and proximity functions off */
+static int tmd_setup(void)
 {
 	static const uint8_t init[][2] = {
 		{ TMD_ENABLE, 0 },
@@ -129,6 +137,7 @@ int tmd_init(void)
 	unsigned int i;
 	int ret;
 
+	configured = false;
 	ret = rd(TMD_ID, &id, 1);
 	hlog("tmd2755: id %x (%d)\n", id, ret);
 	if (ret)
@@ -139,49 +148,84 @@ int tmd_init(void)
 		ret = wr(init[i][0], init[i][1]);
 	if (!ret)
 		ret = tmd_cfg1();
+	if (!ret && offset_valid) {
+		ret = wr(TMD_POFFSETL, offset_mag);
+		if (!ret)
+			ret = wr(TMD_POFFSETH, offset_neg);
+	}
+	configured = !ret;
+	return ret;
+}
+
+int tmd_init(void)
+{
+	int ret;
+
 	enable = 0;
+	offset_valid = false;
+	ret = tmd_setup();
+	enable_written = !ret;
+	return ret;
+}
+
+/*
+ * A discharge into the sensor can reset the chip, also while it is off. ATIME
+ * is 0 after a reset and tells it in both states.
+ */
+static void tmd_verify(void)
+{
+	uint8_t b[2];
+
+	if (!configured || rd(TMD_ENABLE, b, 2))
+		return;
+	if ((!enable_written || b[0] == enable) && b[1] == TMD_ATIME_VAL)
+		return;
+	tmd_resets++;
+	hlog("tmd2755: enable %x instead of %x, atime %x: set up again\n", b[0], enable, b[1]);
+	configured = false;
+}
+
+/* bring the chip to the setup and to the requested functions */
+static int tmd_apply(void)
+{
+	int ret = 0;
+
+	if (!configured) {
+		enable_written = false;
+		ret = tmd_setup();
+	}
+	if (!ret && !enable_written) {
+		ret = wr(TMD_ENABLE, enable);
+		enable_written = !ret;
+	}
 	return ret;
 }
 
 int tmd_power(bool als, bool prox)
 {
 	uint8_t en = 0;
-	int ret = 0;
 
 	if (als)
 		en |= TMD_PON | TMD_AEN | TMD_PWEN;
 	if (prox)
 		en |= TMD_PON | TMD_PEN | TMD_PWEN;
 	if (en != enable) {
-		ret = wr(TMD_ENABLE, en);
-		if (!ret)
-			enable = en;
+		/* a reset while the chip was off shows up here */
+		if (!enable)
+			tmd_verify();
+		enable = en;
+		enable_written = false;
 	}
-	return ret;
+	return tmd_apply();
 }
 
-/*
- * A discharge into the sensor can reset the chip: its enable register then
- * reads 0. Set it up again with the offset it had.
- */
+/* a failed repair is repeated at the next check */
 static void tmd_check(void)
 {
-	uint8_t en = 0, b[2] = { 0 };
-	uint8_t want = enable;
-
-	if (!want || rd(TMD_ENABLE, &en, 1) || en == want)
+	if (!enable)
 		return;
-	tmd_resets++;
-	hlog("tmd2755: enable %x instead of %x, set up again\n", en, want);
-	if (tmd_init())
-		return;
-	if (offset_valid) {
-		b[0] = offset_mag;
-		b[1] = offset_neg;
-		wr(TMD_POFFSETL, b[0]);
-		wr(TMD_POFFSETH, b[1]);
-	}
-	tmd_power(want & TMD_AEN, want & TMD_PEN);
+	tmd_verify();
+	tmd_apply();
 }
 
 int tmd_read(struct tmd_state *st, bool als, bool prox)
@@ -201,6 +245,11 @@ int tmd_read(struct tmd_state *st, bool als, bool prox)
 	if (als) {
 		uint8_t next = again;
 
+		/* the gain of this integration is not known */
+		if (!again_written) {
+			tmd_cfg1();
+			return -ERR_IO;
+		}
 		st->ch0 = b[1] | b[2] << 8;
 		st->ir = b[3] | b[4] << 8;
 		st->gain_x10 = tmd_gain_x10(again);
@@ -233,11 +282,16 @@ uint32_t tmd_als_period_ms(void)
 /* crosstalk calibration: the chip searches the offset that brings PDATA to the target */
 int tmd_calibrate_offset(int16_t *offset)
 {
-	uint8_t en = enable, st = 0, b[2];
+	uint8_t st = 0, b[2];
 	unsigned int t;
-	int ret;
+	int ret, err;
 
-	ret = wr(TMD_ENABLE, TMD_PON);
+	if (!enable)
+		tmd_verify();
+	ret = configured ? 0 : tmd_setup();
+	enable_written = false;
+	if (!ret)
+		ret = wr(TMD_ENABLE, TMD_PON);
 	if (!ret)
 		ret = wr(TMD_STATUS, 0xff);
 	if (!ret)
@@ -253,12 +307,12 @@ int tmd_calibrate_offset(int16_t *offset)
 	if (!ret)
 		ret = rd(TMD_POFFSETL, b, 2);
 	wr(TMD_STATUS, 0xff);
-	wr(TMD_ENABLE, en);
+	err = tmd_apply();
 	if (!ret) {
 		*offset = (int16_t)(b[1] & 1 ? -b[0] : b[0]);
 		offset_mag = b[0];
 		offset_neg = b[1] & 1;
 		offset_valid = true;
 	}
-	return ret;
+	return ret ? ret : err;
 }

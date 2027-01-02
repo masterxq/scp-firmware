@@ -44,7 +44,9 @@
 #define ICM_START_US		200	/* no register write for this long after a mode change */
 
 uint8_t icm_whoami;
-static uint8_t pwr_mgmt;
+/* PWR_MGMT0 as last written; unknown after a failed write, which may have reached the chip */
+#define ICM_PWR_UNKNOWN		0xff
+static uint8_t pwr_mgmt = ICM_PWR_UNKNOWN;
 
 static int icm_read_regs(uint8_t reg, uint8_t *buf, unsigned int len)
 {
@@ -100,6 +102,7 @@ int icm_init(void)
 	uint8_t v;
 	int ret;
 
+	pwr_mgmt = ICM_PWR_UNKNOWN;
 	ret = spi_init(ICM_SPI_BUS);
 	if (ret)
 		return ret;
@@ -123,11 +126,12 @@ int icm_init(void)
 		ret = icm_write(ICM_INTF_CONFIG1, (v & ~(ICM_I3C_EN | ICM_CLKSEL)) | ICM_CLKSEL_PLL);
 	if (!ret)
 		ret = icm_write(ICM_INT_SOURCE0, 0);
-	pwr_mgmt = 0;
 	if (!ret)
-		ret = icm_write(ICM_PWR_MGMT0, pwr_mgmt);
+		ret = icm_write(ICM_PWR_MGMT0, 0);
 	if (ret)
 		hlog("icm: setup failed (%d)\n", ret);
+	else
+		pwr_mgmt = 0;
 	return ret;
 }
 
@@ -155,7 +159,7 @@ int icm_power(bool accel, uint32_t accel_mhz, bool gyro, uint32_t gyro_mhz)
 	if (pwr != pwr_mgmt) {
 		ret = icm_write(ICM_PWR_MGMT0, pwr);
 		udelay(ICM_START_US);
-		pwr_mgmt = pwr;
+		pwr_mgmt = ret ? ICM_PWR_UNKNOWN : pwr;
 	}
 	return ret;
 }

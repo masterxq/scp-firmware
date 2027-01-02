@@ -61,6 +61,7 @@ struct sample {
 void sensors_init(void);
 void sensors_poll(uint64_t now);
 uint64_t sensors_deadline(void);
+extern uint32_t sensor_retries, imu_resets;
 const char *sensor_chip(enum sensor_id id);
 int sensor_by_type(uint8_t type);
 int sensor_request(enum sensor_id id, enum sensor_user user, uint32_t rate, uint64_t latency);
