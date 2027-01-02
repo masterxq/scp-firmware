@@ -24,6 +24,7 @@ ring), so the Linux drivers work with either firmware.
 | `chip/mt6785/` | chip part: start and exceptions, clocks (oscillator calibration), IPI with the AP, timers, watchdog, sleep, log ring, SCP I2C and SPI, linker script |
 | `board/lisbon/` | board part: sensor wiring (`board.h`), sensor drivers, calibration, host protocol, gestures, main loop |
 | `tests/gestures/` | PC test bench of the gesture detection on recorded sensor data |
+| `tests/sensors/` | PC test benches of the sensor and SPI drivers with bus errors and chip resets |
 | `fw/`, `host/` | minimal test firmware and its Linux test loader module (bring-up of new hardware) |
 | `debian/` | Debian package, built by the workflow `deb` |
 
@@ -34,6 +35,7 @@ Another MT6785 device gets its own `board/<name>/`.
 ```
 make                # build/lisbon/scp-hub.bin
 make test           # build/gesture-bench (host)
+make sensor-test    # benches of the sensor and SPI drivers (host)
 make testfw         # build/scpfw.bin
 ```
 Needs clang, ld.lld and llvm-objcopy (Debian: clang lld llvm).
