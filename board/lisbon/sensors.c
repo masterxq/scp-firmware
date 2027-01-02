@@ -66,6 +66,8 @@ struct sensor {
 	uint8_t phase;
 	bool valid;
 	bool reported;			/* on-change sensors: first value sent */
+	uint32_t misses;		/* samples missed in a row */
+	uint64_t good;			/* ticks of the last sample, or of the start */
 	struct sample last;
 	int32_t cfg[6];			/* calibration data from the AP */
 };
@@ -200,6 +202,19 @@ int sensor_by_type(uint8_t type)
 	return -1;
 }
 
+/* a single failed transfer must not cost the sensors of a chip until the next start */
+#define INIT_ATTEMPTS		3
+
+static int chip_init(int (*init)(void))
+{
+	unsigned int i;
+	int ret = -ERR_NODEV;
+
+	for (i = 0; i < INIT_ATTEMPTS && ret; i++)
+		ret = init();
+	return ret;
+}
+
 static uint64_t rate_period(uint32_t rate)
 {
 	return udiv64((uint64_t)OSTIMER_HZ * RATE_UNIT, rate);
@@ -210,20 +225,67 @@ static uint32_t rate_mhz(uint32_t rate)
 	return (uint32_t)udiv64((uint64_t)rate * 1000, RATE_UNIT);
 }
 
+/*
+ * A failed switch of the chips is repeated until it succeeds. An IMU that lost
+ * its setup (reset by a discharge) is off and returns no valid samples: it is
+ * set up again after a time without one. Both times double with each attempt
+ * in vain, up to 2^BACKOFF_MAX times.
+ */
+#define APPLY_RETRY_TICKS	((uint64_t)OSTIMER_HZ)
+#define IMU_DEAD_TICKS		((uint64_t)OSTIMER_HZ)
+#define IMU_DEAD_SAMPLES	4
+#define BACKOFF_MAX		6
+
+uint32_t sensor_retries, imu_resets;
+static uint64_t apply_retry = TICKS_NEVER;
+static bool imu_lost;
+static unsigned int apply_backoff, imu_backoff;
+
 /* switch the chips to what the users of all sensors want */
 static int sensors_apply(void)
 {
 	struct sensor *a = &sensors[SENSOR_ACCEL], *g = &sensors[SENSOR_GYRO];
 	int ret = 0;
 
-	if (a->present || g->present)
+	if (imu_lost) {
+		ret = icm_init();
+		imu_lost = ret;
+	}
+	if (!ret && (a->present || g->present))
 		ret = icm_power(a->rate, rate_mhz(a->rate), g->rate, rate_mhz(g->rate));
 	if (sensors[SENSOR_LIGHT].present || sensors[SENSOR_PROX].present) {
 		int r = tmd_power(sensors[SENSOR_LIGHT].rate, sensors[SENSOR_PROX].rate);
 
 		ret = ret ? ret : r;
 	}
+	if (ret) {
+		apply_retry = ticks_now() + (APPLY_RETRY_TICKS << apply_backoff);
+		apply_backoff = MIN(apply_backoff + 1, BACKOFF_MAX);
+	} else {
+		apply_retry = TICKS_NEVER;
+		apply_backoff = 0;
+	}
 	return ret;
+}
+
+/* follow the samples of the accelerometer and the gyroscope, see IMU_DEAD_TICKS */
+static void imu_watch(struct sensor *s, uint64_t now, bool ok)
+{
+	if (ok) {
+		s->misses = 0;
+		s->good = now;
+		imu_backoff = 0;
+		return;
+	}
+	if (++s->misses < IMU_DEAD_SAMPLES || now - s->good < IMU_DEAD_TICKS << imu_backoff)
+		return;
+	imu_resets++;
+	hlog("%s: no samples, set up again\n", sensor_chip(s - sensors));
+	imu_backoff = MIN(imu_backoff + 1, BACKOFF_MAX);
+	sensors[SENSOR_ACCEL].misses = sensors[SENSOR_GYRO].misses = 0;
+	sensors[SENSOR_ACCEL].good = sensors[SENSOR_GYRO].good = now;
+	imu_lost = true;
+	sensors_apply();
 }
 
 int sensor_request(enum sensor_id id, enum sensor_user user, uint32_t rate, uint64_t latency)
@@ -265,6 +327,8 @@ int sensor_request(enum sensor_id id, enum sensor_user user, uint32_t rate, uint
 			s->next = ticks_now() + (id == SENSOR_LIGHT ? s->period : 0);
 			s->phase = 0;
 			s->reported = false;
+			s->misses = 0;
+			s->good = ticks_now();
 			if (id == SENSOR_MAG)
 				mmc_set();
 		}
@@ -302,8 +366,11 @@ static void sample_imu(enum sensor_id id, uint64_t now)
 	struct sample smp = { .ticks = now };
 	unsigned int i;
 	float k;
+	int ret;
 
-	if (icm_read(&d, id == SENSOR_ACCEL, id == SENSOR_GYRO))
+	ret = icm_read(&d, id == SENSOR_ACCEL, id == SENSOR_GYRO);
+	imu_watch(&sensors[id], now, !ret);
+	if (ret)
 		return;
 	for (i = 0; i < 3; i++) {
 		if (id == SENSOR_ACCEL) {
@@ -407,6 +474,10 @@ void sensors_poll(uint64_t now)
 {
 	unsigned int i;
 
+	if (now >= apply_retry) {
+		sensor_retries++;
+		sensors_apply();
+	}
 	for (i = 0; i < SENSOR_NUM; i++) {
 		struct sensor *s = &sensors[i];
 
@@ -467,6 +538,9 @@ static int prox_calibrate(void)
 
 	ret = tmd_calibrate_offset(&ps.offset);
 	hlog("prox: crosstalk offset %d (%d)\n", ps.offset, ret);
+	/* the chip may still be off */
+	if (ret)
+		apply_retry = MIN(apply_retry, ticks_now() + APPLY_RETRY_TICKS);
 	v[0] = ret ? -1 : 0;
 	v[1] = ps.offset;
 	v[2] = ps.pdata;
@@ -566,14 +640,14 @@ void sensors_init(void)
 	for (i = 0; i < SENSOR_NUM; i++)
 		sensors[i].next = TICKS_NEVER;
 
-	ret = icm_init();
+	ret = chip_init(icm_init);
 	sensors[SENSOR_ACCEL].present = !ret;
 	sensors[SENSOR_GYRO].present = !ret;
 	ret = i2c_init(MMC_BUS);
 	if (!ret)
 		ret = mmc_init();
 	sensors[SENSOR_MAG].present = !ret;
-	ret = tmd_init();
+	ret = chip_init(tmd_init);
 	sensors[SENSOR_LIGHT].present = !ret;
 	sensors[SENSOR_PROX].present = !ret;
 	hlog("sensors: accel %d gyro %d mag %d light %d prox %d\n",

@@ -3,6 +3,11 @@
  * SPI master of the SCP: MediaTek SPI controller (the AP's spi-mt65xx IP with
  * the split timing registers), FIFO mode, chip select by the controller,
  * completion polled.
+ *
+ * The end of a transfer is polled in STATUS1, not in STATUS0: a read of STATUS0
+ * clears it, and a read in the same moment as the end of the transfer clears
+ * the finish bit without returning it. STATUS0 is read once the controller is
+ * idle, when the bit is set.
  */
 #include "chip.h"
 
@@ -31,16 +36,15 @@
 #define   SPI_CMD_TX_ENDIAN	BIT(15)
 #define   SPI_CMD_FINISH_IE	BIT(16)
 #define   SPI_CMD_PAUSE_IE	BIT(17)
-#define SPI_STATUS0		0x1c	/* read clears */
+#define SPI_STATUS0		0x1c	/* read clears, also a bit that gets set during the read */
 #define   SPI_STATUS_FINISH	BIT(0)
 #define   SPI_STATUS_PAUSE	BIT(1)
+#define SPI_STATUS1		0x20
+#define   SPI_STATUS1_IDLE	BIT(0)
 #define SPI_CFG2		0x28	/* SCK high - 1 [15:0], SCK low - 1 [31:16] */
 
 #define SPI_FIFO_SIZE		32
-/*
- * A transfer of up to 32 bytes ends within 10 us. After a pause the controller
- * sometimes does not start the first transfer: it is reset and started again.
- */
+/* 32 bytes take about 60 us; a transfer without an end is repeated after a reset of the controller */
 #define SPI_TIMEOUT_US		200
 #define SPI_ATTEMPTS		3
 #define SPI_RESET_US		5
@@ -111,6 +115,8 @@ static int spi_xfer_once(unsigned int bus, const uint8_t *tx, uint8_t *rx, unsig
 
 	end = ticks_now() + (uint64_t)SPI_TIMEOUT_US * 13;
 	do {
+		if (!(rd(bus, SPI_STATUS1) & SPI_STATUS1_IDLE))
+			continue;
 		st = rd(bus, SPI_STATUS0);
 		if (st & (SPI_STATUS_FINISH | SPI_STATUS_PAUSE))
 			break;
