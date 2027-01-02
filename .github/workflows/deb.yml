@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - name: benches of the sensor and SPI drivers
+        run: make sensor-test
       - id: build
         run: |
           debian/build.sh "$RUNNER_TEMP/deb"
